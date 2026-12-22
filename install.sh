@@ -1,42 +1,54 @@
 #!/bin/bash
+#
+# Install Aptly for the current user and set up a repository signing key.
 
-set -e
+set -o errexit -o nounset -o pipefail
 
-# === 1. Installing aptly ===
+# Identity of the repository signing key (can be overridden from the environment)
+GPG_NAME="${GPG_NAME:-APT Repo Signing Key}"
+GPG_EMAIL="${GPG_EMAIL:-repo@example.com}"
+GPG_EXPIRE="${GPG_EXPIRE:-1y}"
+
+# === 1. Install Aptly ===
 echo "[1/5] Installing aptly..."
 sudo apt update
-sudo apt install -y gnupg curl
+sudo apt install --yes gnupg curl
 
-# Add aptly repository
-curl -fsSL https://www.aptly.info/pubkey.txt | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/aptly.gpg
-echo "deb http://repo.aptly.info/ squeeze main" | sudo tee /etc/apt/sources.list.d/aptly.list
+# Add the Aptly repository for this Ubuntu/Debian release
+# shellcheck source=/dev/null
+CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+sudo mkdir --parents /etc/apt/keyrings
+curl --fail --silent --show-error --location https://www.aptly.info/pubkey.txt |
+  sudo tee /etc/apt/keyrings/aptly.asc >/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/aptly.asc] http://repo.aptly.info/release $CODENAME main" |
+  sudo tee /etc/apt/sources.list.d/aptly.list
 
 sudo apt update
-sudo apt install -y aptly
+sudo apt install --yes aptly
 
-# === 2. Generate GPG key (if not present) ===
+# === 2. Generate the GPG key (if not present) ===
 echo "[2/5] Checking GPG key..."
 
-GPG_EMAIL="repo@example.com"
-GPG_NAME="APT Repo Signing Key"
-GPG_KEY_ID=$(gpg --list-keys --with-colons "$GPG_EMAIL" 2>/dev/null | awk -F: '/^pub/ { print $5 }')
+find_key() {
+  gpg --list-secret-keys --with-colons "$GPG_EMAIL" 2>/dev/null |
+    awk 'BEGIN { FS = ":" } /^sec/ && !found { print $5; found = 1 }'
+}
 
+GPG_KEY_ID="$(find_key || true)"
 if [ -z "$GPG_KEY_ID" ]; then
   echo "[!] Key not found, generating..."
-  cat > gpg_batch <<EOF
-    %no-protection
-    Key-Type: RSA
-    Key-Length: 2048
-    Subkey-Type: RSA
-    Subkey-Length: 2048
-    Name-Real: $GPG_NAME
-    Name-Email: $GPG_EMAIL
-    Expire-Date: 1y
-    %commit
+  gpg --batch --generate-key <<EOF
+%no-protection
+Key-Type: RSA
+Key-Length: 2048
+Subkey-Type: RSA
+Subkey-Length: 2048
+Name-Real: $GPG_NAME
+Name-Email: $GPG_EMAIL
+Expire-Date: $GPG_EXPIRE
+%commit
 EOF
-  gpg --batch --gen-key gpg_batch
-  rm -f gpg_batch
-  GPG_KEY_ID=$(gpg --list-keys --with-colons "$GPG_EMAIL" | awk -F: '/^pub/ { print $5 }')
+  GPG_KEY_ID="$(find_key)"
 fi
 
 echo "[✓] Using GPG key: $GPG_KEY_ID"
@@ -44,7 +56,7 @@ echo "[✓] Using GPG key: $GPG_KEY_ID"
 # === 3. Configure aptly.conf ===
 echo "[3/5] Configuring ~/.aptly.conf..."
 
-cat > ~/.aptly.conf <<EOF
+cat >~/.aptly.conf <<EOF
 {
   "rootDir": "$HOME/.aptly",
   "downloadConcurrency": 4,
@@ -60,14 +72,18 @@ cat > ~/.aptly.conf <<EOF
 }
 EOF
 
-# === 4. Prepare directories ===
+# === 4. Prepare directories and export the public key ===
 echo "[4/5] Creating directories..."
-mkdir -p ~/.aptly/public
+mkdir --parents ~/.aptly/public
+gpg --batch --yes --armor --output ~/.aptly/public/repo.gpg --export "$GPG_KEY_ID"
 
 # === 5. Final output ===
 echo "[5/5] Done."
 echo "Aptly has been installed and configured. GPG key: $GPG_KEY_ID"
-echo "To publish a repository, use commands like:"
+echo "Public key for clients: ~/.aptly/public/repo.gpg"
+echo "To mirror the X-Road repository, run:"
+echo "  ./mirror_x_road_repo.sh --help"
+echo "To publish your own packages, use commands like:"
 echo "  aptly repo create myrepo"
 echo "  aptly repo add myrepo ./path/to/packages"
-echo "  aptly publish repo -architectures=amd64 myrepo"
+echo "  aptly publish repo --architectures=amd64 --distribution=stable myrepo"

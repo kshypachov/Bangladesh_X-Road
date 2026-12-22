@@ -42,30 +42,94 @@ Example usage:
 
 ### Script: `mirror_x_road_repo.sh`
 
-After Aptly (and optionally NGINX) is installed, this script is used to mirror the official [NIIS X-Road](https://artifactory.niis.org/xroad-release-deb) repository into a local Aptly-managed repository.
+After Aptly (and optionally NGINX) is installed, this script mirrors the official [NIIS X-Road](https://artifactory.niis.org/xroad-release-deb) repository into the local Aptly-managed repository and publishes it, signed with your own key.
 
-Before running the script, you can customize its configuration by modifying the variables at the top:
-
-```bash
-X_ROAD_REL="noble-current"                      # Target release series (e.g. Ubuntu)
-X_ROAD_FORK="main"                              # Repository branch
-X_ROAD_REPO="https://artifactory.niis.org/xroad-release-deb"
-X_ROAD_REPO_KEY="https://artifactory.niis.org/api/gpg/key/public"
-X_ROAD_LOCAL_REPO_NAME="xroad-remote"           # Local mirror name
-X_ROAD_LOCAL_SNAP="${X_ROAD_LOCAL_REPO_NAME}-snap"  # Snapshot name
-```
-
-Example usage:
+After `install_with_nginx.sh`, run it as the `aptly` user:
 
 ```bash
-./mirror_x_road_repo.sh
+sudo --user=aptly --login mirror_x_road_repo.sh --instance-code BD
 ```
+
+After `install.sh`, run it as the same user that ran the installation:
+
+```bash
+./mirror_x_road_repo.sh --instance-code BD
+```
+
+Run the same command again to update. It downloads only new packages and switches the published repository to a new snapshot. Older snapshots are kept; list them with `aptly snapshot list`, and remove the ones you no longer need with `aptly snapshot drop <name>` followed by `aptly db cleanup`.
+
+### Options
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--instance-code CODE` | Publish into the subdirectory `CODE` (your X-Road instance code) | repository root |
+| `--ubuntu LIST` | Comma-separated Ubuntu releases, as codename or version | `jammy,noble,resolute` |
+| `--channel NAME` | NIIS suite suffix, giving `<codename>-NAME` | `current` |
+
+| Ubuntu release | Codename | NIIS suite |
+|---|---|---|
+| 22.04 LTS | `jammy` | `jammy-current` |
+| 24.04 LTS | `noble` | `noble-current` |
+| 26.04 LTS | `resolute` | `resolute-current` (skipped with a warning until NIIS publishes it) |
+
+The suite name for 26.04 is an assumption based on the naming of the earlier releases.
+
+The remaining settings, such as `X_ROAD_REPO` and `X_ROAD_REPO_KEY`, are variables at the top of the script and can be overridden from the environment. The NIIS key is accepted only if its fingerprint matches `X_ROAD_REPO_KEY_FINGERPRINT`.
+
+### Repository layout
+
+With `--instance-code BD`:
+
+```text
+http://<server>/repo.gpg        public key of your repository
+http://<server>/BD/repo.gpg     the same key, next to the instance repository
+http://<server>/BD/dists/       jammy-current, noble-current, ...
+http://<server>/BD/pool/        packages
+```
+
+One server can hold several instances: run the script once for each instance code.
+
+### Client configuration
+
+```bash
+sudo mkdir --parents /etc/apt/keyrings
+curl --fail --silent --show-error --location http://<server>/BD/repo.gpg | sudo gpg --dearmor --yes --output /etc/apt/keyrings/repo.gpg
+```
+
+Create `/etc/apt/sources.list.d/xroad.sources`, with the suite that matches the client's Ubuntu release:
+
+```text
+Types: deb
+URIs: http://<server>/BD/
+Suites: jammy-current
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/repo.gpg
+```
+
+---
+
+## 🔑 Repository signing key
+
+The install scripts generate a signing key that expires after one year. Set your own identity and validity before the first installation:
+
+```bash
+GPG_NAME="Example Repo Signing Key" GPG_EMAIL="repo@example.org" GPG_EXPIRE="2y" ./install_with_nginx.sh
+```
+
+Before the key expires, extend it as the user that runs Aptly with `gpg --quick-set-expire <fingerprint> 1y`, run the mirror script again, and have the clients download `repo.gpg` again.
+
+---
+
+## ⬆️ Upgrading from the earlier scripts
+
+The public key file is now `repo.gpg` instead of `aptly.gpg`. Run the install script again; it keeps the existing signing key and leaves the old `aptly.gpg` file in place, so existing clients keep working.
 
 ---
 
 ## 🗝️ Requirements
 
-- Ubuntu/Debian-based system
+- Ubuntu 22.04, 24.04 or 26.04, or Debian 11 or later, for the repository server
 - `sudo` privileges
 - Internet access
 - GPG (for signing the repository)
