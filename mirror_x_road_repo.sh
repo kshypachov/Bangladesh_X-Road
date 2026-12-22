@@ -18,7 +18,9 @@ X_ROAD_CHANNEL="${X_ROAD_CHANNEL:-current}"
 X_ROAD_FORK="${X_ROAD_FORK:-main}"
 X_ROAD_ARCH="${X_ROAD_ARCH:-amd64}"
 X_ROAD_LOCAL_REPO_NAME="${X_ROAD_LOCAL_REPO_NAME:-xroad}"
-# X-Road instance code; empty means the root of the local repository
+# X-Road instance code; empty means the root of the local repository.
+# If it is not set at all, the script asks for it when run from a terminal.
+ASK_INSTANCE_CODE="${X_ROAD_INSTANCE_CODE-yes}"
 X_ROAD_INSTANCE_CODE="${X_ROAD_INSTANCE_CODE:-}"
 
 usage() {
@@ -26,7 +28,8 @@ usage() {
 Usage: $(basename "$0") [OPTIONS]
 
   --instance-code CODE  Publish into the subdirectory CODE of the local repository,
-                        e.g. BD gives http://<server>/BD/ (default: repository root)
+                        http://<server>/CODE/. If omitted, the script asks for it;
+                        without a terminal (e.g. cron) it uses the repository root
   --ubuntu LIST         Comma-separated Ubuntu releases, as codename or version:
                         jammy|22.04, noble|24.04, resolute|26.04
                         (default: $X_ROAD_UBUNTU)
@@ -66,6 +69,10 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+if [ -z "$X_ROAD_INSTANCE_CODE" ] && [ "$ASK_INSTANCE_CODE" = "yes" ] && [ -t 0 ]; then
+  read -r -p "X-Road instance code (leave empty to use the repository root): " X_ROAD_INSTANCE_CODE
+fi
 
 # The instance code becomes a directory name and a part of the URL
 if [ -n "$X_ROAD_INSTANCE_CODE" ]; then
