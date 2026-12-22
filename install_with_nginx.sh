@@ -1,37 +1,76 @@
 #!/bin/bash
+#
+# Install Aptly under a dedicated 'aptly' user, set up a repository signing key
+# and publish /srv/aptly/public over HTTP with NGINX.
 
-set -e
+set -o errexit -o nounset -o pipefail
+
+# Identity of the repository signing key (can be overridden from the environment)
+GPG_NAME="${GPG_NAME:-APT Repo Signing Key}"
+GPG_EMAIL="${GPG_EMAIL:-repo@example.com}"
+GPG_EXPIRE="${GPG_EXPIRE:-1y}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "[1/7] Creating system user aptly..."
 
-# Create a system user without login shell and password
-sudo useradd -r -m -d /home/aptly -s /usr/sbin/nologin aptly || true
+# No password is set, so the user is reachable only through sudo
+if ! id aptly >/dev/null 2>&1; then
+  sudo useradd --system --create-home --home-dir /home/aptly --shell /bin/bash aptly
+fi
 
-# But allow root to switch to this user
-sudo usermod -s /bin/bash aptly
-
-# Configure sudo access (if needed manually)
-# sudo visudo: add a line like:
-# Defaults:root !requiretty
-
-echo "[2/7] Installing aptly and GnuPG..."
+echo "[2/7] Installing aptly, GnuPG and NGINX..."
 
 sudo apt update
-sudo apt install -y gnupg2 curl nginx
+sudo apt install --yes gnupg curl nginx
 
-curl -fsSL https://www.aptly.info/pubkey.txt | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/aptly.gpg
-echo "deb http://repo.aptly.info/ squeeze main" | sudo tee /etc/apt/sources.list.d/aptly.list
+# Add the Aptly repository for this Ubuntu/Debian release
+# shellcheck source=/dev/null
+CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+sudo mkdir --parents /etc/apt/keyrings
+curl --fail --silent --show-error --location https://www.aptly.info/pubkey.txt |
+  sudo tee /etc/apt/keyrings/aptly.asc >/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/aptly.asc] http://repo.aptly.info/release $CODENAME main" |
+  sudo tee /etc/apt/sources.list.d/aptly.list
 sudo apt update
-sudo apt install -y aptly
+sudo apt install --yes aptly
 
-echo "[3/7] Configuring aptly..."
+echo "[3/7] Creating directories..."
 
-# Setup directory
-sudo mkdir -p /srv/aptly
-sudo chown aptly:aptly /srv/aptly
+sudo mkdir --parents /srv/aptly/public
+sudo chown aptly:aptly /srv/aptly /srv/aptly/public
 
-# Create configuration file as aptly user
-sudo -u aptly bash -c 'cat > ~/.aptly.conf <<EOF
+echo "[4/7] Generating GPG key and configuring aptly..."
+
+sudo --user=aptly --set-home bash -s -- "$GPG_NAME" "$GPG_EMAIL" "$GPG_EXPIRE" <<'APTLY_USER'
+set -o errexit -o nounset -o pipefail
+cd "$HOME"
+GPG_NAME="$1"
+GPG_EMAIL="$2"
+GPG_EXPIRE="$3"
+
+find_key() {
+  gpg --list-secret-keys --with-colons "$GPG_EMAIL" 2>/dev/null |
+    awk 'BEGIN { FS = ":" } /^sec/ && !found { print $5; found = 1 }'
+}
+
+GPG_KEY_ID="$(find_key || true)"
+if [ -z "$GPG_KEY_ID" ]; then
+  gpg --batch --generate-key <<EOF
+%no-protection
+Key-Type: RSA
+Key-Length: 2048
+Subkey-Type: RSA
+Subkey-Length: 2048
+Name-Real: $GPG_NAME
+Name-Email: $GPG_EMAIL
+Expire-Date: $GPG_EXPIRE
+%commit
+EOF
+  GPG_KEY_ID="$(find_key)"
+fi
+
+cat >"$HOME/.aptly.conf" <<EOF
 {
   "rootDir": "/srv/aptly",
   "downloadConcurrency": 4,
@@ -43,45 +82,12 @@ sudo -u aptly bash -c 'cat > ~/.aptly.conf <<EOF
   "gpgDisableSign": false,
   "gpgDisableVerify": false,
   "gpgProvider": "gpg",
-  "gpgKey": ""
+  "gpgKey": "$GPG_KEY_ID"
 }
-EOF'
-
-echo "[4/7] Generating GPG key..."
-
-sudo -u aptly bash -c '
-  set -e
-  GPG_EMAIL="repo@example.com"
-  GPG_NAME="APT Repo Signing Key"
-  HOME_DIR="/home/aptly"
-  BATCH_FILE="$HOME_DIR/gpg_batch"
-
-  KEY_ID=$(gpg --homedir "$HOME_DIR/.gnupg" --list-keys --with-colons "$GPG_EMAIL" 2>/dev/null | awk -F: "/^pub/ {print \$5}")
-
-  if [ -z "$KEY_ID" ]; then
-    cat <<EOF > "$BATCH_FILE"
-%no-protection
-Key-Type: RSA
-Key-Length: 2048
-Subkey-Type: RSA
-Subkey-Length: 2048
-Name-Real: $GPG_NAME
-Name-Email: $GPG_EMAIL
-Expire-Date: 1y
-%commit
 EOF
 
-    gpg --homedir "$HOME_DIR/.gnupg" --batch --gen-key "$BATCH_FILE"
-    rm -f "$BATCH_FILE"
-  fi
-
-  KEY_ID=$(gpg --homedir "$HOME_DIR/.gnupg" --list-keys --with-colons "$GPG_EMAIL" | awk -F: "/^pub/ {print \$5}")
-
-  sed -i "s|\"gpgKey\": \"\"|\"gpgKey\": \"$KEY_ID\"|" "$HOME_DIR/.aptly.conf"
-
-  mkdir -p /srv/aptly/public
-  gpg --homedir "$HOME_DIR/.gnupg" --output /srv/aptly/public/aptly.gpg --armor --export "$KEY_ID"
-'
+gpg --batch --yes --armor --output /srv/aptly/public/repo.gpg --export "$GPG_KEY_ID"
+APTLY_USER
 
 echo "[5/7] Configuring nginx..."
 
@@ -99,32 +105,36 @@ server {
 }
 EOF
 
-sudo rm /etc/nginx/sites-enabled/default
-sudo ln -sf /etc/nginx/sites-available/aptly /etc/nginx/sites-enabled/aptly
-sudo nginx -t && sudo systemctl reload nginx
+sudo rm --force /etc/nginx/sites-enabled/default
+sudo ln --symbolic --force /etc/nginx/sites-available/aptly /etc/nginx/sites-enabled/aptly
+sudo nginx -t # nginx has no long form of this option
+sudo systemctl reload-or-restart nginx
 
 echo "[6/7] Setting permissions..."
 
-# nginx should have read-only access to /srv/aptly/public
-sudo chmod o+rx /srv/aptly/public
-sudo find /srv/aptly/public -type d -exec chmod o+rx {} +
-sudo find /srv/aptly/public -type f -exec chmod o+r {} +
+# nginx needs read-only access to /srv/aptly/public
+sudo chmod o+rx /srv/aptly
+sudo chmod --recursive o+rX /srv/aptly/public
+
+# The aptly user cannot read other users' home directories
+sudo install --mode=0755 "$SCRIPT_DIR/mirror_x_road_repo.sh" /usr/local/bin/mirror_x_road_repo.sh
 
 echo "[7/7] Done!"
 
-echo "You can now:"
-echo "  sudo su - aptly"
-echo "  aptly repo create myrepo"
-echo "  aptly repo add myrepo /path/to/debs"
-echo "  aptly publish repo -architectures=amd64 myrepo"
-echo
-echo
-echo
-echo "Repository is available at: http://<IP-address>/"
-echo "Public key for client: http://<IP-address>/aptly.gpg"
-echo "To add key to ubuntu 24.04+ use:"
-echo "  sudo mkdir -p /etc/apt/keyrings"
-echo "  curl -fsSL http://<Repo server IP>/aptly.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/aptly.gpg"
-echo
-echo
-echo
+cat <<'EOF'
+To mirror the X-Road repository into the subdirectory of your X-Road instance (e.g. BD):
+  sudo --user=aptly --login mirror_x_road_repo.sh --instance-code BD
+
+To publish your own packages:
+  sudo --user=aptly --login
+  aptly repo create myrepo
+  aptly repo add myrepo /path/to/debs
+  aptly publish repo --architectures=amd64 --distribution=stable myrepo
+
+Repository: http://<server>/
+Public key: http://<server>/repo.gpg
+
+To add the key to a client (Ubuntu 22.04 or later):
+  sudo mkdir --parents /etc/apt/keyrings
+  curl --fail --silent --show-error --location http://<server>/repo.gpg | sudo gpg --dearmor --yes --output /etc/apt/keyrings/repo.gpg
+EOF
