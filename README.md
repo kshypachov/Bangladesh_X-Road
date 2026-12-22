@@ -72,6 +72,12 @@ Run the same command again to update. It downloads only new packages and switche
 | 24.04 LTS | `noble` | `noble-current` |
 | 26.04 LTS | `resolute` | `resolute-current` (skipped with a warning until NIIS publishes it) |
 
+**Disk space:** a `current` suite contains every X-Road version released for that Ubuntu release. In December 2026 that was about 23 GB for `jammy` and 16 GB for `noble`. To mirror a single version (under 1 GB for each Ubuntu release), name it as the channel; the suites are then `jammy-7.8.3` and so on:
+
+```bash
+sudo --user=aptly --login mirror_x_road_repo.sh --instance-code BD --channel 7.8.3
+```
+
 The suite name for 26.04 is an assumption based on the naming of the earlier releases.
 
 The remaining settings, such as `X_ROAD_REPO` and `X_ROAD_REPO_KEY`, are variables at the top of the script and can be overridden from the environment. The NIIS key is accepted only if its fingerprint matches `X_ROAD_REPO_KEY_FINGERPRINT`.

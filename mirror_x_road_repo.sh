@@ -30,7 +30,9 @@ Usage: $(basename "$0") [OPTIONS]
   --ubuntu LIST         Comma-separated Ubuntu releases, as codename or version:
                         jammy|22.04, noble|24.04, resolute|26.04
                         (default: $X_ROAD_UBUNTU)
-  --channel NAME        NIIS suite suffix, <codename>-NAME (default: $X_ROAD_CHANNEL)
+  --channel NAME        NIIS suite suffix, <codename>-NAME: "current" holds every
+                        released version (tens of GB), a version number such as
+                        7.8.3 only that version (default: $X_ROAD_CHANNEL)
   --help                Show this help
 
 A release that NIIS has not published yet is skipped with a warning.
