@@ -122,8 +122,8 @@ sudo install --mode=0755 "$SCRIPT_DIR/mirror_x_road_repo.sh" /usr/local/bin/mirr
 echo "[7/7] Done!"
 
 cat <<'EOF'
-To mirror the X-Road repository into the subdirectory of your X-Road instance (e.g. BD):
-  sudo --user=aptly --login mirror_x_road_repo.sh --instance-code BD
+To mirror the X-Road repository into the subdirectory of your X-Road instance (replace CODE with your instance code):
+  sudo --user=aptly --login mirror_x_road_repo.sh --instance-code CODE
 
 To publish your own packages:
   sudo --user=aptly --login

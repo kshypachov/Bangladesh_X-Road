@@ -44,17 +44,19 @@ Example usage:
 
 After Aptly (and optionally NGINX) is installed, this script mirrors the official [NIIS X-Road](https://artifactory.niis.org/xroad-release-deb) repository into the local Aptly-managed repository and publishes it, signed with your own key.
 
-After `install_with_nginx.sh`, run it as the `aptly` user:
+After `install_with_nginx.sh`, run it as the `aptly` user, replacing `CODE` with your X-Road instance code:
 
 ```bash
-sudo --user=aptly --login mirror_x_road_repo.sh --instance-code BD
+sudo --user=aptly --login mirror_x_road_repo.sh --instance-code CODE
 ```
 
 After `install.sh`, run it as the same user that ran the installation:
 
 ```bash
-./mirror_x_road_repo.sh --instance-code BD
+./mirror_x_road_repo.sh --instance-code CODE
 ```
+
+If you leave out `--instance-code`, the script asks for the code. Without a terminal, for example from cron, it does not ask and publishes into the repository root.
 
 Run the same command again to update. It downloads only new packages and switches the published repository to a new snapshot. Older snapshots are kept; list them with `aptly snapshot list`, and remove the ones you no longer need with `aptly snapshot drop <name>` followed by `aptly db cleanup`.
 
@@ -62,7 +64,7 @@ Run the same command again to update. It downloads only new packages and switche
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--instance-code CODE` | Publish into the subdirectory `CODE` (your X-Road instance code) | repository root |
+| `--instance-code CODE` | Publish into the subdirectory `CODE` (your X-Road instance code) | asked; repository root if left empty |
 | `--ubuntu LIST` | Comma-separated Ubuntu releases, as codename or version | `jammy,noble,resolute` |
 | `--channel NAME` | NIIS suite suffix, giving `<codename>-NAME` | `current` |
 
@@ -75,7 +77,7 @@ Run the same command again to update. It downloads only new packages and switche
 **Disk space:** a `current` suite contains every X-Road version released for that Ubuntu release. In December 2026 that was about 23 GB for `jammy` and 16 GB for `noble`. To mirror a single version (under 1 GB for each Ubuntu release), name it as the channel; the suites are then `jammy-7.8.3` and so on:
 
 ```bash
-sudo --user=aptly --login mirror_x_road_repo.sh --instance-code BD --channel 7.8.3
+sudo --user=aptly --login mirror_x_road_repo.sh --instance-code CODE --channel 7.8.3
 ```
 
 The suite name for 26.04 is an assumption based on the naming of the earlier releases.
@@ -84,13 +86,13 @@ The remaining settings, such as `X_ROAD_REPO` and `X_ROAD_REPO_KEY`, are variabl
 
 ### Repository layout
 
-With `--instance-code BD`:
+With `--instance-code CODE`:
 
 ```text
-http://<server>/repo.gpg        public key of your repository
-http://<server>/BD/repo.gpg     the same key, next to the instance repository
-http://<server>/BD/dists/       jammy-current, noble-current, ...
-http://<server>/BD/pool/        packages
+http://<server>/repo.gpg          public key of your repository
+http://<server>/CODE/repo.gpg     the same key, next to the instance repository
+http://<server>/CODE/dists/       jammy-current, noble-current, ...
+http://<server>/CODE/pool/        packages
 ```
 
 One server can hold several instances: run the script once for each instance code.
@@ -99,14 +101,14 @@ One server can hold several instances: run the script once for each instance cod
 
 ```bash
 sudo mkdir --parents /etc/apt/keyrings
-curl --fail --silent --show-error --location http://<server>/BD/repo.gpg | sudo gpg --dearmor --yes --output /etc/apt/keyrings/repo.gpg
+curl --fail --silent --show-error --location http://<server>/CODE/repo.gpg | sudo gpg --dearmor --yes --output /etc/apt/keyrings/repo.gpg
 ```
 
 Create `/etc/apt/sources.list.d/xroad.sources`, with the suite that matches the client's Ubuntu release:
 
 ```text
 Types: deb
-URIs: http://<server>/BD/
+URIs: http://<server>/CODE/
 Suites: jammy-current
 Components: main
 Architectures: amd64
